@@ -1998,8 +1998,23 @@ Set the same variables in the MCP server environment and restart/reconnect;
 `open_binary` still selects the original target file. `rea setup` retains these
 explicit settings in a saved registration. Fresh import remains the default
 when the project setting is absent. This route supports native ELF, PE and
-Mach-O programs on POSIX without provider-pinned import preparation; Windows,
-raw/DOS/DOL and special pinned-language import profiles require fresh import.
+Mach-O programs on Linux and macOS, and native PE programs on Windows, without
+provider-pinned import preparation. Raw/DOS/DOL and special pinned-language
+import profiles require fresh import.
+
+On Windows, set the same variables in PowerShell:
+
+```powershell
+$env:REA_ANALYSIS_PROVIDER = "ghidra"
+$env:REA_GHIDRA_PROJECT_PATH = "C:\projects\app-analysis.gpr"
+$env:REA_GHIDRA_PROGRAM_NAME = "app.exe"
+rea decompile "C:\targets\app.exe" --procedure entry --provider ghidra --json
+```
+
+Close the project in Ghidra first. The Windows user that runs REA must own the
+project files, and the project must be on a local NTFS or ReFS drive without
+junctions or symbolic links. See
+[Windows project admission](../providers/windows-ghidra-p0.md#existing-projects).
 
 REA fingerprints only the selected `.gpr`/`.rep` pair, copies it into its owned
 runtime, verifies the copied content against the committed analysis profile,

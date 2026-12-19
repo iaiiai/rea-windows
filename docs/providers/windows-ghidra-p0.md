@@ -309,11 +309,44 @@ restricts only child processes can still pass doctor and fail at startup with
 the message above.
 The startup-output match is limited to the English `Access is denied` text.
 
-Windows cannot open an existing Ghidra project. When the client's registration
-sets `REA_GHIDRA_PROJECT_PATH`, `rea doctor` reports a failed
-`existing_project` check and the Ghidra provider as unavailable, the same
-refusal REA returns at runtime. Unset the setting to import targets into an
-ephemeral project.
+### Existing projects
+
+Windows sessions can reuse an analyzed Ghidra project for a native PE target
+with `REA_GHIDRA_PROJECT_PATH` and `REA_GHIDRA_PROGRAM_NAME`. See
+[Reuse an existing Ghidra project](../getting-started/installation.md#reuse-an-existing-ghidra-project)
+for the shared selection, identity and completeness rules.
+
+REA never opens the original project in Ghidra. It reads the selected
+`.gpr`/`.rep` pair twice, to fingerprint it and to copy it:
+
+- Every file is opened through the native path admission described above.
+  Junctions, symbolic links and other reparse points in the project or its
+  parent path are refused, and so are volumes other than local NTFS/ReFS.
+- The admitted handle denies writers while REA reads that file. A project that
+  another program holds open for writing is refused as in use; close it in
+  Ghidra first.
+- The Windows user that runs REA must own both the `.gpr` file and the `.rep`
+  directory. A project created from an elevated window can belong to the
+  Administrators group and is refused. Linux and macOS do not check file
+  ownership.
+- Ghidra separately refuses a project that records another user name as its
+  owner, as it does on Linux and macOS.
+- The copy is created inside the private runtime with its protected DACL. Its
+  fingerprint must match the one committed when the target was opened.
+  Runtime cleanup removes it after the Job Object has settled.
+
+The copy needs as much free space as the project on the volume that holds the
+session root. Copying and fingerprinting count toward the startup deadline.
+DOS and raw 6502 targets still need a fresh import.
+
+When `REA_GHIDRA_PROJECT_PATH` is set, `rea doctor` reports an
+`existing_project` check. It verifies the path, links, ownership and that each
+file can be opened. It does not read the database, so a wrong program name, a
+different recorded owner or a different import SHA-256 is reported when the
+target is opened.
+
+Owned Program checkpoints (`REA_GHIDRA_CHECKPOINT_DIR`) remain unavailable on
+Windows.
 
 Process creation assigns a suspended child atomically to an owned Job Object.
 Membership and kill-on-owner-close policy are verified before resume.
