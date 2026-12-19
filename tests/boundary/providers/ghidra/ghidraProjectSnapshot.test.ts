@@ -14,12 +14,24 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { ArtifactResourceScope } from "../../../../src/resources/ArtifactResourceScope.js";
 import {
-  copyExistingGhidraProject,
-  fingerprintGhidraProject,
-  resolveGhidraProject,
+  copyExistingGhidraProject as copyProject,
+  fingerprintGhidraProject as fingerprintProject,
+  resolveGhidraProject as resolveProject,
 } from "../../../../src/ghidra/GhidraProjectSnapshot.js";
 import { parseConfig } from "../../../../src/config/parseConfig.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+
+const copyExistingGhidraProject = (
+  source: string,
+  destination: string,
+  options: Omit<Parameters<typeof copyProject>[2], "platform">,
+) => copyProject(source, destination, { ...options, platform: "linux" });
+const fingerprintGhidraProject = (
+  ...[root, name, scope, signal]: Parameters<typeof fingerprintProject>
+) => fingerprintProject(root, name, scope, signal, "linux");
+const resolveGhidraProject = (
+  ...[selection, target, scope, signal]: Parameters<typeof resolveProject>
+) => resolveProject(selection, target, scope, signal, "linux");
 
 let resources: ArtifactResourceScope;
 const GHIDRA_PROJECT_PROFILE_MISMATCH =

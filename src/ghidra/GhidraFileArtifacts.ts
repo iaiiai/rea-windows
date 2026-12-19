@@ -97,6 +97,7 @@ export const copyGhidraRegularFile = async (
     readonly buffer?: Buffer | undefined;
     readonly hash?: Hash | undefined;
     readonly sync?: boolean | undefined;
+    readonly destination?: "create" | "prepared" | undefined;
     readonly onOpenedSource?: ((initialSize: number) => void) | undefined;
   } = {},
 ): Promise<void> => {
@@ -112,8 +113,9 @@ export const copyGhidraRegularFile = async (
       assertArtifactReadActive(signal);
       const destHandle = await open(
         destinationPath,
-        constants.O_CREAT |
-          constants.O_EXCL |
+        (options.destination === "prepared"
+          ? 0
+          : constants.O_CREAT | constants.O_EXCL) |
           constants.O_WRONLY |
           (constants.O_NOFOLLOW ?? 0),
         0o600,

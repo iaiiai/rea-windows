@@ -13,15 +13,6 @@ import {
   type GhidraCancelGrace,
 } from "../config/ghidraCancelGrace.js";
 import { ghidraLoadImageVerificationNote } from "./GhidraVerifiedLoadImageFormats.js";
-import {
-  EXISTING_PROJECT_WINDOWS_REMEDIATION,
-  EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
-} from "./GhidraAdmission.js";
-
-export {
-  EXISTING_PROJECT_WINDOWS_REMEDIATION,
-  EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
-};
 
 export const WINDOWS_P0_NATIVE_PE_ARCHITECTURES: readonly string[] =
   Object.freeze(["x86", "x86_64", "arm", "arm64"]);
@@ -314,23 +305,20 @@ export const checkpointCapabilities = (): readonly CapabilityDescriptor[] =>
 
 export const existingProjectCapabilities = (
   platform: NodeJS.Platform,
+  readiness: WindowsNativeReadiness | undefined = platform === "win32"
+    ? inspectWindowsNativeReadiness(platform)
+    : undefined,
 ): readonly CapabilityDescriptor[] =>
   CAPABILITIES.map((capability): CapabilityDescriptor => {
-    const limitations = limitationsFor(
-      capability.operation === "binary_overview"
-        ? "read_binary_inventory_summary"
-        : capability.operation,
-      "existing-project",
-    );
-    if (platform === "win32")
-      return {
-        ...capability,
-        limitations,
-        available: false,
-        reason: EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
-        availabilityCode: "unsupported_host",
-        remediation: EXISTING_PROJECT_WINDOWS_REMEDIATION,
-      };
+    const limitations = [
+      ...limitationsFor(
+        capability.operation === "binary_overview"
+          ? "read_binary_inventory_summary"
+          : capability.operation,
+        "existing-project",
+      ),
+      ...(platform === "win32" ? windowsP0Limitations : []),
+    ];
     if (capability.effects.mutatesArtifact)
       return {
         ...capability,
@@ -342,6 +330,15 @@ export const existingProjectCapabilities = (
           "This Ghidra project session is read-only; the requested edit was not applied.",
         remediation:
           "Continue inspecting the selected project. To make session-only edits, start a separate REA session with REA_GHIDRA_PROJECT_PATH and REA_GHIDRA_PROGRAM_NAME unset, then open a fresh Ghidra import. It is a separate ephemeral analysis and does not preserve the selected project's state.",
+      };
+    if (readiness?.available === false)
+      return {
+        ...capability,
+        limitations,
+        available: false,
+        reason: readiness.reason,
+        availabilityCode: readiness.code,
+        remediation: readiness.remediation,
       };
     return { ...capability, limitations };
   });

@@ -1021,23 +1021,21 @@ describe("Ghidra existing project", () => {
     },
   );
 
-  it("rejects a Windows existing-project open on the P0 launch path", () => {
-    expect(() =>
-      ghidraHeadlessArguments({
-        ...base,
-        platform: "win32",
-        bridgeScriptPath: win32.join(
-          "/package",
-          "bridge",
-          "ReaGhidraBridge.java",
-        ),
-      }),
-    ).toThrow(
-      expect.objectContaining({
-        _tag: "GhidraAdmissionError",
-        code: "existing_project_windows",
-      }),
-    );
+  it("opens a pre-imported program read-only on Windows", () => {
+    const arguments_ = ghidraHeadlessArguments({
+      ...base,
+      platform: "win32",
+    });
+    expect(arguments_.slice(0, 6)).toEqual([
+      "/tmp/project",
+      "rea-project",
+      "-process",
+      "game.exe",
+      "-noanalysis",
+      "-readOnly",
+    ]);
+    expect(arguments_).not.toContain("-import");
+    expect(arguments_).not.toContain("-deleteProject");
   });
 
   it("requires a program name for -process", () => {
@@ -1151,6 +1149,8 @@ describe("Ghidra existing project launcher", () => {
         sourceProject,
         "rea-project",
         createTestArtifactResourceScope(),
+        undefined,
+        "linux",
       );
       const spawned: OwnedProviderProcessSpawnOptions[] = [];
       const launched = await launchExistingProject(

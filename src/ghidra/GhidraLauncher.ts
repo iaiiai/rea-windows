@@ -307,7 +307,6 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
       const psp = this.options.pspExtension;
       validateExistingProjectOptions({
         ...this.options,
-        platform,
         ...(psp === undefined ? {} : { psp: true as const }),
       });
       if (psp !== undefined) {
@@ -379,6 +378,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
             projectName: existingProject.projectName,
             expectedSha256: existingProject.sha256,
             resources: options.resourceScope,
+            platform,
           },
         );
       let seedPath: string | undefined;
@@ -866,7 +866,6 @@ export interface GhidraHeadlessArgumentOptions {
 
 type ExistingProjectOptions = Pick<
   GhidraHeadlessArgumentOptions,
-  | "platform"
   | "existingProject"
   | "psp"
   | "dosMz"
@@ -894,8 +893,6 @@ const validateExistingProjectOptions = (
   const rawBinary = options.rawBinary;
   const override = options.languageOverride;
   if (existing !== undefined) {
-    if ((options.platform ?? HOST_PLATFORM.platform) === "win32")
-      throw new GhidraAdmissionError("existing_project_windows");
     if (existing.programName.trim() === "")
       throw new GhidraAdmissionError("existing_project_program_name");
     if (options.psp === true)

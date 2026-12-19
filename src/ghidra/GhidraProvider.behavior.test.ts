@@ -13,7 +13,6 @@ import { bridgeRequestOversizeError } from "../config/bridgeMaxRequestBytes.js";
 import { z } from "zod";
 import { GHIDRA_LITERAL_CANDIDATES_LIMITATION } from "./GhidraLiteralSearch.js";
 import {
-  EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
   existingProjectCapabilities,
   ghidraEmptyIncomingReferencesLimitation,
   ghidraEmptyDossierIncomingLimitation,
@@ -24,6 +23,7 @@ import {
   ghidraNotInListingLimitation,
   ghidraNotInProcedureLimitation,
   limitationsFor,
+  windowsP0Limitations,
   type GhidraSessionSource,
 } from "./GhidraProviderCapabilities.js";
 import { AnalysisProviderRegistry } from "../application/binary/AnalysisProviderRegistry.js";
@@ -98,6 +98,7 @@ import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { parseExecutableHeader } from "../domain/binaryTarget.js";
 import { elf, thinMach } from "../domain/binaryTarget.fixture.js";
 import { GhidraProvider } from "./GhidraProvider.js";
+import * as projectSnapshot from "./GhidraProjectSnapshot.js";
 import type { GhidraExtensionResult } from "./extensions/GhidraExtensions.js";
 import { GhidraClient, type GhidraTargetSnapshot } from "./GhidraClient.js";
 import type { GhidraProviderClientFactory } from "./GhidraProviderClient.js";
@@ -8720,40 +8721,40 @@ it("session-observation failure clears only its resolved cleanup dependency afte
   await ghidra.closeOwnedResources();
 });
 
-it("reports every Windows existing-project capability unavailable before open", async () => {
-  const ghidra = provider(installationHost("win32"), undefined, {
-    REA_GHIDRA_PROJECT_PATH: join(process.cwd(), "selected.gpr"),
-  });
-  try {
-    const capabilities = ghidra.capabilities();
-    expect(capabilities.length).toBeGreaterThan(0);
-    expect(
-      capabilities.every(
-        (capability) =>
-          !capability.available &&
-          capability.availabilityCode === "unsupported_host",
-      ),
-    ).toBe(true);
-    const readiness = await ghidra.inspectReadinessSnapshot();
-    expect(readiness.availability).toMatchObject({
-      status: "unavailable",
-      code: "unsupported_host",
-      reason: EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
+it.each([
+  { format: "pe", admitted: true },
+  { format: "elf", admitted: false },
+] as const)(
+  "admits only PE programs from an existing project on Windows: $format",
+  async ({ format, admitted }) => {
+    const path = join(process.cwd(), "selected.gpr");
+    const resolveProject = vi
+      .spyOn(projectSnapshot, "resolveGhidraProject")
+      .mockResolvedValue({
+        configured_path: path,
+        project_path: process.cwd(),
+        project_name: "selected",
+        program_name: "target",
+        sha256: "a".repeat(64),
+      });
+    onTestFinished(() => resolveProject.mockRestore());
+    const ghidra = provider(installationHost("win32"), undefined, {
+      REA_GHIDRA_PROJECT_PATH: path,
     });
-    expect(readiness.capabilities.map(({ operation }) => operation)).toEqual(
-      capabilities.map(({ operation }) => operation),
-    );
-    expect(
-      readiness.capabilities.every(
-        (capability) =>
-          !capability.available &&
-          capability.availabilityCode === "unsupported_host",
-      ),
-    ).toBe(true);
-  } finally {
-    await ghidra.closeOwnedResources();
-  }
-});
+    try {
+      const resolved = await ghidra.resolveAnalysisProfile(
+        format === "pe"
+          ? executableTarget("pe", "x86_64")
+          : executableTarget("elf", "x86_64"),
+      );
+      expect(resolved.ok).toBe(admitted);
+      expect(resolveProject).toHaveBeenCalledTimes(admitted ? 1 : 0);
+      if (admitted) expect(resolveProject.mock.calls[0]?.at(-1)).toBe("win32");
+    } finally {
+      await ghidra.closeOwnedResources();
+    }
+  },
+);
 
 it("reports an unsupported existing-project target as an invalid REA_GHIDRA_PROJECT_PATH setting", async () => {
   const ghidra = provider(installationHost(), undefined, {
@@ -8992,19 +8993,17 @@ describe("Windows Ghidra readiness repair", () => {
     });
   });
 
-  it("gives every operation of a Windows existing-project session the same repair", () => {
-    const capabilities = existingProjectCapabilities("win32");
+  it("keeps Windows existing-project reads available and edits unavailable", () => {
+    const capabilities = existingProjectCapabilities("win32", {
+      available: true,
+    });
     expect(capabilities.length).toBeGreaterThan(0);
-    for (const capability of capabilities)
-      expect(capability).toMatchObject({
-        available: false,
-        reason: expect.stringMatching(
-          /existing Ghidra project.*cannot be opened.*Windows/iu,
-        ),
-        remediation: expect.stringMatching(
-          /unset REA_GHIDRA_PROJECT_PATH.*ephemeral project.*Linux or macOS.*restart REA/iu,
-        ),
-      });
+    for (const capability of capabilities) {
+      expect(capability.available).toBe(!capability.effects.mutatesArtifact);
+      expect(capability.limitations).toEqual(
+        expect.arrayContaining([...windowsP0Limitations]),
+      );
+    }
   });
 });
 

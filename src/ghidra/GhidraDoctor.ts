@@ -1,15 +1,16 @@
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
+import { inspectWindowsNativeReadiness } from "../process/WindowsAuthority.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import type {
   DoctorProviderCheck,
   DoctorProviderInspection,
 } from "../ports/DoctorProviderInspection.js";
+import { admitGhidraInstallation } from "./GhidraAdmission.js";
 import {
-  admitGhidraInstallation,
-  EXISTING_PROJECT_WINDOWS_REMEDIATION,
-  EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
-} from "./GhidraAdmission.js";
+  probeWindowsGhidraProject,
+  type WindowsGhidraProjectProbe,
+} from "./WindowsGhidraProjectProbe.js";
 import {
   inspectGhidraInstallation,
   type GhidraInstallationInspection,
@@ -38,20 +39,20 @@ export const GHIDRA_DOCTOR_SETTINGS = [
 export const projectGhidraDoctorInspection = (
   inspection: GhidraInstallationInspection,
   temporaryDirectory?: GhidraTemporaryDirectoryProbe,
-  selection: { readonly existingProject: boolean } = { existingProject: false },
+  existingProject?: WindowsGhidraProjectProbe,
   javaCandidates: readonly GhidraJavaCandidate[] = [],
 ): DoctorProviderInspection => {
-  const admission = admitGhidraInstallation(inspection, selection);
-  const existingProjectRefused =
-    !admission.admitted &&
-    admission.refusal.kind === "existing_project_unsupported_host";
+  const admission = admitGhidraInstallation(inspection);
   const readiness =
     inspection.status === "available" ? admission.windowsNative : undefined;
   const temporaryDirectoryUnavailable = temporaryDirectory?.ok === false;
   return {
     id: "ghidra",
     configured: inspection.installDir !== null,
-    available: admission.admitted && !temporaryDirectoryUnavailable,
+    available:
+      admission.admitted &&
+      !temporaryDirectoryUnavailable &&
+      existingProject?.ok !== false,
     providerVersion: inspection.providerVersion,
     registrationEnvironment:
       inspection.status === "available"
@@ -94,21 +95,33 @@ export const projectGhidraDoctorInspection = (
       ...(temporaryDirectory === undefined
         ? []
         : [temporaryDirectoryCheck(temporaryDirectory)]),
-      ...(existingProjectRefused
-        ? [
-            {
-              name: "existing_project",
-              ok: false as const,
-              code: "unsupported_host",
-              detail: EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
-              remediation: EXISTING_PROJECT_WINDOWS_REMEDIATION,
-              classification: "unsupported_host" as const,
-            },
-          ]
-        : []),
+      ...(existingProject === undefined
+        ? []
+        : [existingProjectCheck(existingProject)]),
     ],
   };
 };
+
+const existingProjectCheck = (
+  probe: WindowsGhidraProjectProbe,
+): DoctorProviderCheck =>
+  probe.ok
+    ? {
+        name: "existing_project",
+        ok: true,
+        code: null,
+        detail: `REA can read the selected Ghidra project ${probe.path}; the current Windows user owns it and it contains no links. Each session copies it. Opening a target checks the program name, Ghidra's recorded owner and the recorded import SHA-256.`,
+        remediation: null,
+        classification: "healthy",
+      }
+    : {
+        name: "existing_project",
+        ok: false,
+        code: "existing_project_unavailable",
+        detail: probe.reason,
+        remediation: probe.remediation,
+        classification: "config_drift",
+      };
 
 const temporaryDirectoryCheck = (
   probe: GhidraTemporaryDirectoryProbe,
@@ -162,6 +175,16 @@ export const inspectSystemGhidraProvider = async (
       installation.status === "available" && installation.platform === "win32"
         ? await probeGhidraTemporaryDirectory(resourceOwner)
         : undefined;
+    const existingProject =
+      installation.platform === "win32" &&
+      environment.REA_GHIDRA_PROJECT_PATH !== undefined &&
+      inspectWindowsNativeReadiness(installation.platform).available
+        ? await probeWindowsGhidraProject(
+            environment.REA_GHIDRA_PROJECT_PATH,
+            resourceOwner,
+            signal,
+          )
+        : undefined;
     const javaCandidates = javaRemediationApplies(installation)
       ? await discoverCompatibleGhidraJavaCandidates(installation, {
           environment,
@@ -172,9 +195,7 @@ export const inspectSystemGhidraProvider = async (
     return projectGhidraDoctorInspection(
       installation,
       temporaryDirectory,
-      {
-        existingProject: environment.REA_GHIDRA_PROJECT_PATH !== undefined,
-      },
+      existingProject,
       javaCandidates,
     );
   } catch (cause: unknown) {

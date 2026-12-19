@@ -55,6 +55,7 @@ it.each([null, { source: "caller" }])(
       { path: join(root, "target") },
       resources,
       controller.signal,
+      "linux",
     );
     try {
       const handle = await gate.reached(pending, "final project file close");

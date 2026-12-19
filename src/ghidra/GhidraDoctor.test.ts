@@ -30,6 +30,9 @@ import {
   projectGhidraDoctorInspection,
 } from "./GhidraDoctor.js";
 import { GhidraProvider } from "./GhidraProvider.js";
+import * as projectSnapshot from "./GhidraProjectSnapshot.js";
+import { probeWindowsGhidraProject } from "./WindowsGhidraProjectProbe.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
   SUPPORTED_GHIDRA_JAVA_MAJOR,
   SUPPORTED_GHIDRA_VERSION,
@@ -613,28 +616,69 @@ const unavailableAuthority = {
 } as const;
 
 it.each([
-  { name: "selects", environment: { REA_GHIDRA_PROJECT_PATH: "C:\\p\\a.gpr" } },
-  { name: "omits", environment: {} },
-] as const)(
-  "reads REA_GHIDRA_PROJECT_PATH from the registration when it $name a project on Windows",
-  async ({ environment }) => {
-    const authority = vi
-      .spyOn(nativeLoader, "systemWindowsNativeAuthority")
-      .mockReturnValue(unavailableAuthority);
-    onTestFinished(() => authority.mockRestore());
+  { name: "a readable project", failure: undefined },
+  {
+    name: "a project of another user",
+    failure: new ConfigurationError("not owned by the Windows user", {
+      remediationAction: "restore the project",
+    }),
+  },
+])("reports existing_project on Windows for $name", async ({ failure }) => {
+  const authority = vi
+    .spyOn(nativeLoader, "systemWindowsNativeAuthority")
+    .mockReturnValue({
+      available: true,
+      authority: {
+        call: () => undefined,
+        inspection: {} as nativeLoader.WindowsNativeAuthority["inspection"],
+      },
+    });
+  const inspected = vi
+    .spyOn(projectSnapshot, "inspectWindowsGhidraProject")
+    .mockImplementation(() =>
+      failure === undefined ? Promise.resolve() : Promise.reject(failure),
+    );
+  onTestFinished(() => {
+    authority.mockRestore();
+    inspected.mockRestore();
+  });
+  const path = "C:\\p\\a.gpr";
+  const probe = await probeWindowsGhidraProject(
+    path,
+    inspectionResources.owner,
+  );
+  const projected = projectGhidraDoctorInspection(
+    await inspection({ installDir: INSTALL, platform: "win32" }),
+    undefined,
+    probe,
+  );
+  expect(inspected).toHaveBeenCalledWith(path, expect.anything(), undefined);
+  expect(projected.available).toBe(failure === undefined);
+  expect(
+    projected.checks.find(({ name }) => name === "existing_project"),
+  ).toMatchObject(
+    failure === undefined
+      ? { ok: true, remediation: null }
+      : {
+          ok: false,
+          detail: "not owned by the Windows user",
+          remediation: "restore the project",
+        },
+  );
+});
+
+it.each(["linux", "win32"] as const)(
+  "omits existing_project on %s without a selected project",
+  async (platform) => {
     const projected = await inspectSystemGhidraProvider(
-      { GHIDRA_INSTALL_DIR: "C:\\tools\\ghidra", ...environment },
+      { GHIDRA_INSTALL_DIR: "C:\\tools\\ghidra" },
       inspectionResources.owner,
       undefined,
-      "win32",
+      platform,
     );
-    expect(projected.available).toBe(false);
-    const check = projected.checks.find(
-      ({ name }) => name === "existing_project",
+    expect(projected.checks.map(({ name }) => name)).not.toContain(
+      "existing_project",
     );
-    if ("REA_GHIDRA_PROJECT_PATH" in environment)
-      expect(check).toMatchObject({ ok: false, code: "unsupported_host" });
-    else expect(check).toBeUndefined();
   },
 );
 
@@ -704,8 +748,6 @@ it.each([
     const overrides = java ? {} : { probeJava: () => missingJavaProbe };
     const doctor = projectGhidraDoctorInspection(
       await inspection({ installDir: INSTALL, platform }, overrides),
-      undefined,
-      { existingProject: project },
     );
     const config = parseConfig({
       GHIDRA_INSTALL_DIR: INSTALL,
@@ -725,11 +767,7 @@ it.each([
     try {
       const availability = await provider.inspectAvailability();
       expect(doctor.available).toBe(availability.status === "available");
-      expect(doctor.available).toBe(
-        !(project && platform === "win32") &&
-          java &&
-          native?.available !== false,
-      );
+      expect(doctor.available).toBe(java && native?.available !== false);
       if (availability.status === "unavailable")
         expect(doctor.checks).toContainEqual(
           expect.objectContaining({
@@ -763,7 +801,7 @@ describe("projectGhidraDoctorInspection Java remediation candidates", () => {
     const projected = projectGhidraDoctorInspection(
       failedJava,
       undefined,
-      { existingProject: false },
+      undefined,
       [
         {
           home: "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
